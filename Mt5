@@ -1,0 +1,104 @@
+//+------------------------------------------------------------------+
+//| Expert Advisor: Ultimate Price Action Bot                        |
+//| Strategy: Price Action + EMA + RSI                               |
+//+------------------------------------------------------------------+
+#property strict
+
+input double RiskPercent = 1.0;        // نسبة المخاطرة لكل صفقة
+input int EMA_Long = 50;               // EMA كفلتر اتجاه طويل
+input int RSI_Period = 14;             // فترة RSI
+input double RSI_Overbought = 70;      // تشبع شراء
+input double RSI_Oversold = 30;        // تشبع بيع
+input int Slippage = 3;
+input double StopLoss_Points = 50;
+input double TakeProfit_Points = 100;
+
+//+------------------------------------------------------------------+
+//| Expert tick function                                              |
+//+------------------------------------------------------------------+
+void OnTick()
+{
+   // اتجاه السوق العام باستخدام EMA
+   double ema = iMA(_Symbol, PERIOD_CURRENT, EMA_Long, 0, MODE_EMA, PRICE_CLOSE, 0);
+   double ema_prev = iMA(_Symbol, PERIOD_CURRENT, EMA_Long, 0, MODE_EMA, PRICE_CLOSE, 1);
+
+   // بيانات آخر شمعتين
+   double open0 = iOpen(_Symbol, PERIOD_CURRENT, 0);
+   double close0 = iClose(_Symbol, PERIOD_CURRENT, 0);
+   double high0 = iHigh(_Symbol, PERIOD_CURRENT, 0);
+   double low0 = iLow(_Symbol, PERIOD_CURRENT, 0);
+
+   double open1 = iOpen(_Symbol, PERIOD_CURRENT, 1);
+   double close1 = iClose(_Symbol, PERIOD_CURRENT, 1);
+   double high1 = iHigh(_Symbol, PERIOD_CURRENT, 1);
+   double low1 = iLow(_Symbol, PERIOD_CURRENT, 1);
+
+   // RSI
+   double rsi = iRSI(_Symbol, PERIOD_CURRENT, RSI_Period, PRICE_CLOSE, 0);
+
+   // أنماط الشموع
+   bool bullishEngulfing = (close1 < open1) && (close0 > open0) && (open0 < close1) && (close0 > open1);
+   bool bearishEngulfing = (close1 > open1) && (close0 < open0) && (open0 > close1) && (close0 < open1);
+
+   bool pinBarBull = ((high0 - close0) > 2*(close0 - open0)) && (close0 > open0);
+   bool pinBarBear = ((open0 - low0) > 2*(open0 - close0)) && (close0 < open0);
+
+   // فلتر الاتجاه EMA
+   bool upTrend = ema > ema_prev;
+   bool downTrend = ema < ema_prev;
+
+   // فتح صفقة شراء
+   if(PositionSelect(_Symbol)==false && upTrend && rsi < RSI_Overbought && (bullishEngulfing || pinBarBull))
+      OpenOrder(ORDER_TYPE_BUY);
+
+   // فتح صفقة بيع
+   if(PositionSelect(_Symbol)==false && downTrend && rsi > RSI_Oversold && (bearishEngulfing || pinBarBear))
+      OpenOrder(ORDER_TYPE_SELL);
+}
+
+//+------------------------------------------------------------------+
+//| فتح أمر                                                             |
+//+------------------------------------------------------------------+
+void OpenOrder(int type)
+{
+   double price=0, sl=0, tp=0;
+
+   // حساب حجم اللوت بناء على المخاطرة
+   double balance = AccountInfoDouble(ACCOUNT_BALANCE);
+   double riskMoney = balance * RiskPercent / 100;
+   double lot = riskMoney / (StopLoss_Points*_Point*_SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_VALUE));
+
+   if(type==ORDER_TYPE_BUY)
+   {
+      price = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+      sl = price - StopLoss_Points*_Point;
+      tp = price + TakeProfit_Points*_Point;
+   }
+   else if(type==ORDER_TYPE_SELL)
+   {
+      price = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+      sl = price + StopLoss_Points*_Point;
+      tp = price - TakeProfit_Points*_Point;
+   }
+
+   MqlTradeRequest request;
+   MqlTradeResult result;
+   ZeroMemory(request);
+   ZeroMemory(result);
+
+   request.action = TRADE_ACTION_DEAL;
+   request.symbol = _Symbol;
+   request.volume = lot;
+   request.type = type;
+   request.price = price;
+   request.sl = sl;
+   request.tp = tp;
+   request.deviation = Slippage;
+   request.magic = 112233;
+   request.type_filling = ORDER_FILLING_FOK;
+
+   if(!OrderSend(request,result))
+      Print("Error opening order: ", GetLastError());
+   else
+      Print("Order opened successfully. Ticket: ", result.order);
+}
